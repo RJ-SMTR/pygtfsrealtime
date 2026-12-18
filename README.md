@@ -302,6 +302,6 @@ Issues and pull requests are welcome. There isn't yet a formal `CONTRIBUTING.md`
 
 ## License
 
-Copyright (c) 2026 Prefeitura da Cidade do Rio de Janeiro - Secretaria de Transportes do Rio de Janeiro (SMTR)
+Copyright (c) 2026 Prefeitura da Cidade do Rio de Janeiro - Secretaria Municipal de Transportes (SMTR)
 
 [GNU Affero General Public License v3.0 (AGPL-3.0-or-later)](LICENSE).
