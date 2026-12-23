@@ -58,7 +58,7 @@ def test_default_consolidation_is_latest():
 
 def test_settings_rejects_something_that_is_not_a_consolidation():
     with pytest.raises(TypeError):
-        Settings(position_consolidation="medoid")  # type: ignore[arg-type]
+        Settings(position_consolidation="medoid")
 
 
 def test_fixed_devices_requires_a_non_empty_mapping():
@@ -68,12 +68,12 @@ def test_fixed_devices_requires_a_non_empty_mapping():
 
 def test_fixed_devices_requires_string_ids():
     with pytest.raises(TypeError):
-        FixedDevices(devices={"V1": 7})  # type: ignore[dict-item]
+        FixedDevices(devices={"V1": 7})
 
 
 def test_medoid_replaces_invalid_values_with_defaults(caplog):
     with caplog.at_level("WARNING", logger="pygtfsrealtime.settings"):
-        strategy = Medoid(outlier_radius=-1, center="x", min_share=2, min_devices=0)  # type: ignore[arg-type]
+        strategy = Medoid(outlier_radius=-1, center="x", min_share=2, min_devices=0)
     assert strategy == Medoid()
     assert len(caplog.records) == 4
 

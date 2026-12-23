@@ -143,6 +143,26 @@ settings = Settings(
 )
 ```
 
+### 6. Several readings per vehicle (optional)
+
+Some GPS providers report one row per onboard device, so the same `vehicle_id` can arrive several times in one cycle with different positions. `Settings.position_consolidation` decides which position is kept. Set `GPSEntry.device_id` to the id of the device that produced each row (needed by `FixedDevices` and `Medoid`).
+
+- `Latest()` (default) — keep the row with the newest `datetime`; ties go to the last one in the feed. It logs one warning per cycle listing the vehicles that came with duplicates.
+- `FixedDevices(devices={"vehicle_id": "device_id", ...})` — trust one device per vehicle. A vehicle that isn't in the mapping, or whose device didn't report that cycle, is left out of that cycle.
+- `Medoid(outlier_radius=150.0, center="mean", min_share=0.6, min_devices=1)` — take the row with the smallest summed distance to the others (the medoid), discard the rows farther than `outlier_radius` metres from it, and report the mean of the survivors (`center="mean"`) or the medoid itself (`center="medoid"`). The route, direction, trip, speed and bearing come from the one observation closest to the reported centre; there is no vote. A vehicle where fewer than `min_share` of the rows survive, or with fewer than `min_devices` devices, is left out of that cycle. Rows from the same device count once.
+
+Neither `FixedDevices` nor `Medoid` falls back to another criterion: when they don't accept a vehicle, it simply doesn't appear in that cycle's feed.
+
+```python
+from pygtfsrealtime import MatchingStrategy, Medoid, Settings
+
+settings = Settings(
+    projection="EPSG:32723",
+    trip_matching=MatchingStrategy(key="route_short_name,direction_id"),
+    position_consolidation=Medoid(outlier_radius=150, min_share=0.6),
+)
+```
+
 ### Putting it together
 
 ```python
@@ -218,6 +238,7 @@ Every tunable lives on `Settings` (`pygtfsrealtime.Settings`); the two fields be
 | --- | --- |
 | `projection` | UTM CRS for all meter-based geometry. No default — operating-area specific. |
 | `trip_matching` | `MatchingStrategy(key=..., mode=...)` — which field(s) pair a vehicle to a trip, and how ties are broken. No default — which fields a feed populates is operator-specific. |
+| `position_consolidation` | `Latest()` (default), `FixedDevices(devices=...)` or `Medoid(...)` — which position to keep when a vehicle reports several rows in one cycle. See [step 6](#6-several-readings-per-vehicle-optional). |
 | `shape_geometry` / `stop_geometry` / `terminal_geometry` | Proximity thresholds (distance + buffer-vs-raw-distance mode) for "on path", "at a stop", "at a terminal". |
 | `stationary_threshold` | How little movement, sustained for how long, counts as a vehicle standing still. |
 | `stale_trip_threshold` | How long a confirmed vehicle can go without reconfirming its trip before the match is dropped. |
