@@ -21,6 +21,11 @@ class GPSEntry(BaseModel):
         route_long_name: the route's long name, if known.
         speed: vehicle speed, if reported by the source.
         bearing: vehicle heading in degrees, if reported by the source.
+        device_id: identifier of the onboard device that produced this
+            observation, if the source distinguishes devices. Only needed
+            when several devices report for the same `vehicle_id` and
+            `Settings.position_consolidation` has to tell them apart
+            (`FixedDevices`; also used as a tie-break by `Medoid`).
     """
 
     vehicle_id: str
@@ -34,6 +39,7 @@ class GPSEntry(BaseModel):
     route_long_name: str | None = None
     speed: float | None = None
     bearing: int | None = None
+    device_id: str | None = None
 
     @field_validator("bearing", mode="before")
     @classmethod

@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Literal, get_args
@@ -326,6 +327,106 @@ class TerminalGeometryThreshold(GeometryThreshold):
         )
 
 
+# Which point a `Medoid` consolidation reports once outliers are discarded:
+# "mean" is the mean of the rows that survived (smoother when many devices
+# agree, but not necessarily a position any device reported - with two rows
+# that disagree it is their midpoint); "medoid" is the medoid row itself (always
+# a position a device actually reported).
+CenterMode = Literal["mean", "medoid"]
+
+
+@dataclass
+class Latest:
+    """Position consolidation: keep the row with the newest `datetime` for
+    each `vehicle_id`. Ties go to the row that comes last in the feed.
+
+    This is the default, and the only consolidation that silently discards
+    data - hence the one-time warning when it meets a `vehicle_id` that
+    reported several rows in the same cycle.
+    """
+
+
+@dataclass
+class FixedDevices:
+    """Position consolidation: keep only the row from the device mapped to
+    each vehicle. A vehicle absent from `devices`, or whose device did not
+    report this cycle, gets no row and is left out of that cycle - there is
+    deliberately no fallback to another device. Rows without a
+    `GPSEntry.device_id` never match.
+
+    Attributes:
+        devices: vehicle_id -> device_id. Static, required and non-empty.
+            If the same device reports more than once in a cycle, the
+            newest row wins.
+    """
+
+    devices: Mapping[str, str]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.devices, Mapping) or not self.devices:
+            raise TypeError(
+                "FixedDevices.devices must be a non-empty mapping of "
+                "vehicle_id -> device_id; an empty one would leave every vehicle "
+                "out of every cycle."
+            )
+        bad = [
+            (k, v)
+            for k, v in self.devices.items()
+            if not isinstance(k, str) or not isinstance(v, str)
+        ]
+        if bad:
+            raise TypeError(
+                f"FixedDevices.devices keys and values must be str (vehicle_id -> "
+                f"device_id); got {bad[:3]!r}."
+            )
+        self.devices = dict(self.devices)
+
+
+@dataclass
+class Medoid:
+    """Position consolidation: find the medoid (the row with the smallest
+    summed distance to every other row of the vehicle), discard the rows
+    farther than `outlier_radius` from it, and report the centre of what
+    remains. Rows sharing a `device_id` are first collapsed to the newest one.
+    A vehicle whose result is not accepted is left out of that cycle - there
+    is deliberately no fallback to another criterion.
+
+    Ties between equally central rows go to the newest `datetime`, then the
+    smaller `device_id` (a missing one sorts first), then feed order. The
+    reported row takes everything except the position from one observation -
+    no vote is taken: the medoid itself with `center="medoid"`, or the surviving
+    row closest to the mean with `center="mean"` (same tie-break). Its
+    `datetime`, route/direction/trip fields, `speed` and `bearing` are reported
+    as that device gave them.
+
+    Attributes:
+        outlier_radius: metres; rows farther than this from the medoid are
+            discarded.
+        center: which point is reported - see CenterMode.
+        min_share: minimum fraction (0 to 1) of the reporting rows that must
+            survive for the result to be accepted. With the default 0.6, one
+            row always passes, two rows must agree, three need two, and so on.
+        min_devices: minimum number of reporting rows (after collapsing
+            same-device rows) for the vehicle to be considered at all. The
+            default 1 never rejects a vehicle for having few rows.
+    """
+
+    outlier_radius: float = 150.0
+    center: CenterMode = "mean"
+    min_share: float = 0.6
+    min_devices: int = 1
+
+    def __post_init__(self) -> None:
+        self.outlier_radius = _coerce_positive(self.outlier_radius, 150.0, "Medoid.outlier_radius")
+        self.center = _coerce_choice(self.center, get_args(CenterMode), "mean", "Medoid.center")
+        self.min_share = _coerce_range(self.min_share, 0.0, 1.0, 0.6, "Medoid.min_share")
+        self.min_devices = _coerce_positive(self.min_devices, 1, "Medoid.min_devices")
+
+
+# How rows that share a `vehicle_id` within one GPS cycle are reduced to one.
+PositionConsolidation = Latest | FixedDevices | Medoid
+
+
 @dataclass
 class Settings:
     """Library-wide configuration: loop timing, geometry/proximity
@@ -373,6 +474,9 @@ class Settings:
             position/trip match and forces it back to FREE.
         primary_key_duplicate_policy: what to do when two rows in a GTFS
             schedule file share a primary key.
+        position_consolidation: how several GPS rows sharing a `vehicle_id`
+            in the same cycle (e.g. several onboard devices) are reduced to
+            one - `Latest`, `FixedDevices` or `Medoid`.
     """
 
     # How often to check whether the GTFS static feed changed. Short/cheap on
@@ -454,6 +558,10 @@ class Settings:
     # would otherwise imply (on path, stationary, etc).
     signal_loss_threshold: timedelta = timedelta(minutes=5)
     primary_key_duplicate_policy: PrimaryKeyDuplicatePolicy = "keep_first"
+    # Reduces rows sharing a vehicle_id in one GPS cycle to a single row, after
+    # validation and before projection/matching - see PositionConsolidation. A
+    # feed with one row per vehicle is unaffected by any choice.
+    position_consolidation: PositionConsolidation = field(default_factory=Latest)
 
     def __post_init__(self) -> None:
         """Warn-and-fall-back-to-default for every field with a sane default,
@@ -462,8 +570,15 @@ class Settings:
         GTFSRealtimeEngine raises instead of silently substituting one; see
         their comments above. `timezone` is resolved lazily against
         agency.txt (pygtfsrealtime.schedule.snapshot.resolve_gtfs_timezone),
-        not here.
+        not here. `position_consolidation` is the exception: a value that is not
+        a `Latest`/`FixedDevices`/`Medoid` has no sane default to fall back to,
+        so it raises.
         """
+        if not isinstance(self.position_consolidation, (Latest, FixedDevices, Medoid)):
+            raise TypeError(
+                "Settings.position_consolidation must be a Latest, FixedDevices or Medoid "
+                f"instance, got {self.position_consolidation!r}."
+            )
         self.gtfs_loop_schedule.interval = _coerce_positive(
             self.gtfs_loop_schedule.interval, 300, "gtfs_loop_schedule.interval"
         )

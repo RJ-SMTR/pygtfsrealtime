@@ -6,6 +6,7 @@ from shapely.geometry import Point
 
 from pygtfsrealtime.ingester import Ingester
 from pygtfsrealtime.models import GPSEntry
+from pygtfsrealtime.realtime.consolidation import consolidate_positions
 from pygtfsrealtime.realtime.validate import validate_gps_entries
 from pygtfsrealtime.settings import Settings
 
@@ -44,7 +45,9 @@ class GPSIngester(Ingester[list[GPSEntry], list[GPSEntry], dict[str, VehicleRepo
     orchestrator-doesn't-know-the-rules split as GTFSScheduleIngester.validate()
     delegating to pygtfsrealtime.schedule.validate; ingest() runs both, then
     projects the survivors into a dict[vehicle_id, VehicleReport] ready for
-    matching. Unlike GTFSScheduleIngester's ingest(raw), GPS data has no
+    matching. Between validate() and the projection, ingest() reduces rows that
+    share a vehicle_id to one (see pygtfsrealtime.realtime.consolidation and
+    Settings.position_consolidation). Unlike GTFSScheduleIngester's ingest(raw), GPS data has no
     cross-cycle change-detection hash to skip on, so ingest() always fetches
     and validates fresh rather than accepting a previously-fetched `raw`.
     """
@@ -57,6 +60,9 @@ class GPSIngester(Ingester[list[GPSEntry], list[GPSEntry], dict[str, VehicleRepo
         """
         self.callback = callback
         self.settings = settings if settings is not None else Settings()
+        # vehicle_ids consolidate_positions already warned about, so a warning
+        # is not repeated every cycle.
+        self._warned: set[str] = set()
 
     def fetch(self) -> list[GPSEntry]:
         """Call the configured callback and return the raw GPSEntry list."""
@@ -86,7 +92,12 @@ class GPSIngester(Ingester[list[GPSEntry], list[GPSEntry], dict[str, VehicleRepo
         """
         if raw is None:
             raw = self.fetch()
-        validated = self.validate(raw)
+        validated = consolidate_positions(
+            self.validate(raw),
+            self.settings.position_consolidation,
+            self.settings.projection,
+            self._warned,
+        )
 
         vehicles: dict[str, VehicleReport] = {}
         if not validated:
